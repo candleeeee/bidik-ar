@@ -227,9 +227,33 @@ const buzz = ms => { try { navigator.vibrate?.(ms); } catch(e){} };
 /* ---------- three.js ---------- */
 async function loadThree(){
   for (const u of ['https://unpkg.com/three@0.160.0/build/three.module.js', 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js']){
-    try { return await import(u); } catch(e){ console.warn(e); }
+    try { const m = await import(u); THREE_URL = u; return m; } catch(e){ console.warn(e); }
   }
   throw new Error('three');
+}
+let THREE_URL = '';
+/* add-ons from three/examples import 'three' by bare name: rewrite that to the copy we loaded */
+const patched = {};
+async function importAddon(url){
+  if (patched[url]) return patched[url];
+  let src = await (await fetch(url)).text();
+  const deps = [...src.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*['"]([^'"]+)['"]/gm)].map(m => m[1]);
+  for (const d of new Set(deps.filter(d => d === 'three' || d.startsWith('.')))){
+    const to = d === 'three' ? THREE_URL : await importAddon(new URL(d, url).href);
+    src = src.split("'" + d + "'").join("'" + to + "'").split('"' + d + '"').join('"' + to + '"');
+  }
+  return patched[url] = URL.createObjectURL(new Blob([src], { type:'text/javascript' }));
+}
+/* boxer model made in Blender (petinju.glb); if it fails to load the shape-built fighter is used */
+let MODEL = null, cloneSkinned = null;
+async function loadModel(){
+  const base = THREE_URL.replace('build/three.module.js', 'examples/jsm/');
+  const [{ GLTFLoader }, SU] = await Promise.all([
+    import(await importAddon(base + 'loaders/GLTFLoader.js')),
+    import(await importAddon(base + 'utils/SkeletonUtils.js'))
+  ]);
+  const gltf = await new GLTFLoader().loadAsync('petinju.glb');
+  cloneSkinned = SU.clone; MODEL = gltf.scene;
 }
 let T, renderer, scene, camera, opp, pl, sparks;
 const OPP_Z = -0.9;
@@ -389,7 +413,83 @@ function makeFighter(o){
     F.arm[s>0?'L':'R'] = { sh:sg, el, gl };
   }
   Object.assign(F, { act:null, blockT:0, blockW:0, slip:0, slipT:0, slipW:0, hitT:9, hitDir:0, hitK:0, koT:-1, stun:0, hp:100, max:100, bob:Math.random()*6 });
+  if (MODEL) try { attachModel(F, o); } catch(e){ console.warn('model', e); }
   return F;
+}
+
+/* ---------- Blender model: the shape fighter above becomes an invisible guide skeleton,
+   and every frame the model's bones copy its turns (trunk, head) and aim along its limbs ---------- */
+function attachModel(F, o){
+  const m = cloneSkinned(MODEL), B = {};
+  m.traverse(c => { if (c.isBone) B[c.name.replace(/[.\s]/g, '')] = c; });
+  const need = ['root','spine05','spine04','spine03','spine02','spine01','neck01','neck02','neck03','head',
+    'upperarm01L','upperarm02L','lowerarm01L','lowerarm02L','upperarm01R','upperarm02R','lowerarm01R','lowerarm02R',
+    'upperleg01L','upperleg02L','lowerleg01L','lowerleg02L','upperleg01R','upperleg02R','lowerleg01R','lowerleg02R'];
+  if (need.some(n => !B[n])) throw new Error('rig');
+  // colours per opponent
+  const ref = new T.Color(0xe2b18e), sk = new T.Color(o.skin);
+  const tint = new T.Color(Math.min(1, sk.r/ref.r), Math.min(1, sk.g/ref.g), Math.min(1, sk.b/ref.b));
+  const mats = {};
+  const recolor = mt => {
+    const n = mt.name || '';
+    if (mats[n]) return mats[n];
+    const c = mt.clone();
+    if (n.startsWith('Satin_Biru')){ c.color.set(o.shorts); c.roughness = .35; }
+    else if (n.startsWith('Satin_Putih')) c.color.set(o.trim);
+    else if (n.startsWith('Kulit_Sarung')){ c.color.set(o.gloves); c.roughness = .25; c.emissive = new T.Color(0xff7a00); c.emissiveIntensity = 0; F.gloveMat = c; }
+    else if (n === 'Kulit') c.color.copy(tint);
+    else if (n.includes('short02')) c.color.set(o.hair).multiplyScalar(3);
+    c.envMapIntensity = .8;
+    return mats[n] = c;
+  };
+  m.traverse(c => {
+    if (!c.isMesh) return;
+    c.material = Array.isArray(c.material) ? c.material.map(recolor) : recolor(c.material);
+    c.castShadow = true; c.receiveShadow = true; c.frustumCulled = false;
+  });
+  // fingers were folded short in Blender so they stay inside the gloves
+  for (const n in B) if (/^finger\d-1[LR]$/.test(n)) B[n].scale.setScalar(.5);
+  // hide the shape fighter, keep its groups as the guide
+  F.root.traverse(c => { if (c.isMesh) c.visible = false; });
+  F.mouthguard = new T.Object3D();
+  F.root.add(m);
+  F.root.updateMatrixWorld(true);
+  const restRel = b => b.getWorldQuaternion(new T.Quaternion());   // root is still at the origin, unturned
+  const R = { B, rest:{} };
+  for (const n of need) R.rest[n] = restRel(B[n]);
+  R.hipOff = F.hips.worldToLocal(B.root.getWorldPosition(new T.Vector3()));
+  F.rig = R;
+}
+let Q1, Q2, Q3, QH, QT, QD, V1, V2v, V3, UPY;   // scratch objects, made once three.js is loaded
+function setWorld(b, qw){ b.parent.getWorldQuaternion(Q1); b.quaternion.copy(Q1.invert().multiply(qw)); }
+function aimBone(b, dir){
+  b.getWorldQuaternion(Q2);
+  V1.copy(UPY).applyQuaternion(Q2);
+  Q3.setFromUnitVectors(V1, dir).multiply(Q2);
+  setWorld(b, Q3);
+}
+function driveModel(F){
+  const R = F.rig; if (!R) return;
+  if (!Q1){ Q1 = new T.Quaternion(); Q2 = new T.Quaternion(); Q3 = new T.Quaternion(); QH = new T.Quaternion(); QT = new T.Quaternion(); QD = new T.Quaternion(); V1 = new T.Vector3(); V2v = new T.Vector3(); V3 = new T.Vector3(); UPY = new T.Vector3(0,1,0); }
+  const B = R.B, rest = R.rest;
+  F.root.updateMatrixWorld(true);
+  F.hips.getWorldQuaternion(QH); F.torso.getWorldQuaternion(QT); F.head.getWorldQuaternion(QD);
+  // pelvis follows the guide's hips
+  V3.copy(R.hipOff); F.hips.localToWorld(V3); B.root.parent.worldToLocal(V3); B.root.position.copy(V3);
+  setWorld(B.root, Q2.copy(QH).multiply(rest.root));
+  // spine bends gradually from hips to chest, neck from chest to head
+  const spine = ['spine05','spine04','spine03','spine02','spine01'];
+  spine.forEach((n, i) => setWorld(B[n], Q2.copy(QH).slerp(QT, (i+1)/spine.length).multiply(rest[n])));
+  [['neck01',.35],['neck02',.6],['neck03',.8],['head',1]].forEach(([n, t]) => setWorld(B[n], Q2.copy(QT).slerp(QD, t).multiply(rest[n])));
+  // limbs aim along the guide's limb segments
+  const down = g => { g.getWorldQuaternion(Q2); return V2v.set(0,-1,0).applyQuaternion(Q2); };
+  for (const [s, k] of [[1,'L'],[-1,'R']]){
+    const A = F.arm[k], Lg = F.leg[k];
+    let d = down(A.sh).clone(); aimBone(B['upperarm01'+k], d); aimBone(B['upperarm02'+k], d);
+    d = down(A.el).clone(); aimBone(B['lowerarm01'+k], d); aimBone(B['lowerarm02'+k], d);
+    d = down(Lg.thigh).clone(); aimBone(B['upperleg01'+k], d); aimBone(B['upperleg02'+k], d);
+    d = down(Lg.shin).clone(); aimBone(B['lowerleg01'+k], d); aimBone(B['lowerleg02'+k], d);
+  }
 }
 const POSE = {
   guard:  s => ({ x:-.78, y:0, z:s*.16, e:-2.62 }),
@@ -448,6 +548,7 @@ function poseFighter(F, time, dt){
   }
   if (F.koT >= 0){ F.root.rotation.set(-1.45*f2, 0, .18*f2); }
   else F.root.rotation.set(0,0,0);
+  driveModel(F);
 }
 
 /* ---------- player gloves (first person, in camera space) ---------- */
@@ -870,6 +971,7 @@ const ready = (async () => {
     panel(8,2,new T.Color(.8,.7,.6),0,1,8,0,Math.PI);
     scene.environment = pm.fromScene(env, .04).texture; pm.dispose();
   }
+  try { await loadModel(); } catch(e){ console.warn('petinju.glb tidak termuat, pakai petarung bentuk dasar', e); }
   pl = makePlayer();
   sparks = makeSparks();
   rebuildOpponent(LEVELS[Math.min(progress, LEVELS.length-1)]);
