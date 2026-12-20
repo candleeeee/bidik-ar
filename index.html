@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Bidik AR</title>
+<meta name="claude:search" content="Bidik AR is a mobile web augmented-reality shooting game. The phone camera shows the real room, a stylized blaster sits at the bottom of the screen, and players aim a crosshair at a real person or at floating drone targets, with damage numbers, ammo, reload and health. It has a solo practice mode and a two-phone duel mode joined with a room code, similar to laser tag or an AR first-person shooter.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0d1214;--ink:#eef6f4;--cyan:#3ff0d2;--coral:#ff5d47;--dim:#8aa3a0;--panel:rgba(10,16,18,.72)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 "Chakra Petch",system-ui,sans-serif;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
+#stage{position:fixed;inset:0;overflow:hidden;background:#111}
+#cam,#demo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .18s ease-out}
+#demo{display:none}
+#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#hurt{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 35%,rgba(220,20,20,.85) 100%);transition:opacity .5s}
+#hurt.on{opacity:1;transition:none}
+#cross{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;pointer-events:none}
+#cross i{position:absolute;background:var(--ink);box-shadow:0 0 3px #000}
+#cross i:nth-child(1){left:22px;top:0;width:2px;height:14px}
+#cross i:nth-child(2){left:22px;bottom:0;width:2px;height:14px}
+#cross i:nth-child(3){top:22px;left:0;height:2px;width:14px}
+#cross i:nth-child(4){top:22px;right:0;height:2px;width:14px}
+#cross b{position:absolute;left:20px;top:20px;width:6px;height:6px;border-radius:50%;background:var(--cyan)}
+#cross.on i,#cross.on b{background:var(--coral)}
+#gun{position:absolute;left:50%;bottom:-6px;width:min(62vw,330px);transform:translateX(-50%);pointer-events:none;transform-origin:50% 100%;transition:bottom .18s,width .18s}
+#gun.aim{width:min(52vw,280px);bottom:-30px}
+#gun.kick{animation:kick .12s ease-out}
+#gun.reload{animation:reload 1.4s ease-in-out}
+@keyframes kick{0%{transform:translateX(-50%)}30%{transform:translateX(-50%) translateY(18px) rotate(-3deg) scale(1.03)}100%{transform:translateX(-50%)}}
+@keyframes reload{0%{transform:translateX(-50%)}25%{transform:translateX(-50%) translateY(60px) rotate(-32deg)}55%{transform:translateX(-50%) translateY(70px) rotate(-38deg)}70%{transform:translateX(-50%) translateY(40px) rotate(-20deg)}100%{transform:translateX(-50%)}}
+#hud{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));pointer-events:none}
+.pill{background:var(--panel);border-radius:12px;padding:6px 10px;font-weight:700;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+#hpwrap{width:min(40vw,170px)}
+#hpbar{height:10px;border-radius:5px;background:#2a3436;overflow:hidden;margin-top:4px}
+#hpfill{height:100%;width:100%;background:var(--cyan);transition:width .2s}
+#mid{text-align:center}
+#mid small{display:block;font-size:13px;color:var(--dim);font-weight:500}
+#ammo{text-align:right;font-size:22px}
+#ammo small{font-size:13px;color:var(--dim)}
+.ctl{position:absolute;border-radius:50%;border:2px solid rgba(255,255,255,.75);background:rgba(10,16,18,.35);display:grid;place-items:center;font-weight:700;letter-spacing:.5px;touch-action:none}
+#fire{right:max(18px,env(safe-area-inset-right));bottom:max(110px,calc(env(safe-area-inset-bottom) + 96px));width:92px;height:92px;border-color:var(--coral);font-size:17px}
+#fire.down{background:rgba(255,93,71,.45)}
+#aim{left:max(18px,env(safe-area-inset-left));bottom:max(110px,calc(env(safe-area-inset-bottom) + 96px));width:76px;height:76px;font-size:15px}
+#aim.on{background:rgba(63,240,210,.35);border-color:var(--cyan)}
+#rel{right:max(30px,calc(env(safe-area-inset-right) + 12px));bottom:max(222px,calc(env(safe-area-inset-bottom) + 208px));width:58px;height:58px;font-size:24px}
+#quit{position:absolute;left:max(12px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));border-radius:10px;border:0;background:var(--panel);padding:10px 14px;font-size:14px}
+#toast{position:absolute;left:50%;top:30%;transform:translateX(-50%);text-align:center;font-size:30px;font-weight:700;text-shadow:0 2px 8px #000;pointer-events:none;opacity:0;transition:opacity .3s;width:90%}
+#toast.on{opacity:1}
+#toast small{display:block;font-size:16px;font-weight:500}
+#note{position:absolute;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);font-size:13px;color:var(--dim);background:var(--panel);padding:6px 10px;border-radius:8px;max-width:58vw;text-align:center;pointer-events:none}
+/* menu */
+#menu,#over{position:fixed;inset:0;overflow:auto;background:radial-gradient(circle at 70% 18%,#173b37 0,transparent 55%),linear-gradient(180deg,#0d1214,#081011);padding:max(16px,env(safe-area-inset-top)) 18px max(24px,env(safe-area-inset-bottom))}
+.wrap{max-width:460px;margin:0 auto}
+h1{font-size:46px;line-height:1.05;margin:18px 0 4px;letter-spacing:.5px}
+h1 span{color:var(--cyan)}
+.lead{color:var(--dim);margin:0 0 18px}
+.hero{display:block;width:72%;max-width:280px;margin:0 auto 14px}
+.big{display:block;width:100%;min-height:56px;border:0;border-radius:14px;margin:10px 0;font-size:19px;font-weight:700;text-align:left;padding:12px 18px}
+.big small{display:block;font-size:14px;font-weight:500;opacity:.8}
+.p1{background:var(--cyan);color:#062320}
+.p2{background:var(--coral);color:#2b0904}
+.p3{background:#1d2a2c;color:var(--ink)}
+.row{display:flex;gap:8px;margin:8px 0}
+.row input{flex:1;min-height:50px;border-radius:12px;border:2px solid #2e4043;background:#0f1a1b;color:var(--ink);font:700 22px "Chakra Petch",sans-serif;text-align:center;letter-spacing:6px;text-transform:uppercase}
+.row button{min-width:110px;border:0;border-radius:12px;background:var(--coral);color:#2b0904;font-weight:700;font-size:17px}
+#duel{display:none;background:#121c1e;border-radius:14px;padding:14px;margin:6px 0 10px}
+#code{font-size:44px;font-weight:700;letter-spacing:10px;color:var(--coral);text-align:center;margin:4px 0}
+.msg{color:var(--dim);font-size:15px;margin:6px 0;min-height:1.4em}
+.err{color:#ff9c8e}
+details{color:var(--dim);font-size:15px;margin-top:14px}
+details summary{color:var(--ink);font-weight:700;min-height:44px;display:flex;align-items:center}
+details li{margin:4px 0}
+#over{display:none;text-align:center}
+#over h2{font-size:40px;margin:22vh 0 6px}
+#over p{color:var(--dim);font-size:18px}
+#over .big{text-align:center}
+@media (prefers-reduced-motion:reduce){#gun.kick,#gun.reload{animation:none}#cam,#demo{transition:none}}
+</style>
+</head>
+<body>
+<div id="stage" hidden>
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="demo"></canvas>
+  <canvas id="fx"></canvas>
+  <div id="hurt"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i><b></b></div>
+  <svg id="gun" viewBox="0 0 300 260" aria-hidden="true">
+    <defs>
+      <linearGradient id="gs" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#4a5559"/><stop offset="1" stop-color="#1c2326"/></linearGradient>
+      <linearGradient id="gh" x1="0" x2="1"><stop offset="0" stop-color="#2d3a2f"/><stop offset="1" stop-color="#3f5141"/></linearGradient>
+    </defs>
+    <!-- left hand -->
+    <path d="M40 260 C50 200 80 170 118 160 L132 210 C110 220 95 240 92 260Z" fill="url(#gh)"/>
+    <!-- right hand -->
+    <path d="M260 260 C250 205 222 172 184 162 L170 212 C192 222 206 240 210 260Z" fill="url(#gh)"/>
+    <!-- grip -->
+    <path d="M118 150 L182 150 L190 260 L110 260Z" fill="#1a2023"/>
+    <path d="M124 170 L176 170 M122 190 L178 190 M121 210 L179 210" stroke="#2c3639" stroke-width="5"/>
+    <!-- slide rear -->
+    <path d="M96 66 Q100 44 124 40 L176 40 Q200 44 204 66 L210 140 Q210 156 194 158 L106 158 Q90 156 90 140Z" fill="url(#gs)"/>
+    <path d="M100 120 L200 120" stroke="var(--coral,#ff5d47)" stroke-width="6"/>
+    <!-- rear sight -->
+    <path d="M112 30 L136 30 L136 50 L112 50Z M164 30 L188 30 L188 50 L164 50Z" fill="#11171a"/>
+    <rect x="125" y="36" width="6" height="8" rx="2" fill="#3ff0d2"/>
+    <rect x="169" y="36" width="6" height="8" rx="2" fill="#3ff0d2"/>
+    <!-- front sight glow -->
+    <rect x="143" y="18" width="14" height="26" rx="3" fill="#11171a"/>
+    <rect x="146" y="22" width="8" height="10" rx="2" fill="#3ff0d2"/>
+    <circle cx="150" cy="88" r="14" fill="#11171a"/><circle cx="150" cy="88" r="6" fill="#3ff0d2" opacity=".8"/>
+    <!-- thumbs -->
+    <path d="M118 160 C130 140 150 140 152 150 C150 162 135 168 122 172Z" fill="#3a4b3c"/>
+  </svg>
+  <div id="hud">
+    <div class="pill" id="hpwrap"><span id="hptxt">NYAWA 100</span><div id="hpbar"><div id="hpfill"></div></div></div>
+    <div class="pill" id="mid"><span id="score">0</span><small id="sub">poin</small></div>
+    <div class="pill" id="ammo"><span id="mag">12</span><small>/12</small></div>
+  </div>
+  <div id="toast"></div>
+  <button class="ctl" id="aim" aria-label="Bidik">BIDIK</button>
+  <button class="ctl" id="rel" aria-label="Isi peluru">&#8635;</button>
+  <button class="ctl" id="fire" aria-label="Tembak">TEMBAK</button>
+  <button id="quit">Keluar</button>
+  <div id="note"></div>
+</div>
+
+<div id="menu">
+  <div class="wrap">
+    <h1>Bidik <span>AR</span></h1>
+    <p class="lead">Tembak-tembakan pakai kamera HP. Bidik temanmu atau drone virtual di ruanganmu.</p>
+    <svg class="hero" viewBox="0 0 280 150" aria-hidden="true">
+      <circle cx="140" cy="75" r="60" fill="none" stroke="#3ff0d2" stroke-width="3" stroke-dasharray="10 8"/>
+      <circle cx="140" cy="75" r="30" fill="none" stroke="#ff5d47" stroke-width="3"/>
+      <path d="M140 5V45M140 105V145M70 75H110M170 75H210" stroke="#eef6f4" stroke-width="3"/>
+      <text x="196" y="40" fill="#ff5d47" font-family="Chakra Petch" font-weight="700" font-size="26">50</text>
+    </svg>
+    <button class="big p1" id="bSolo">Latihan sendiri<small>60 detik: drone virtual + orang di depanmu</small></button>
+    <button class="big p2" id="bHost">Duel: buat room<small>Dapat kode, kasih ke temanmu</small></button>
+    <div class="row"><input id="joinCode" maxlength="4" placeholder="KODE" aria-label="Kode room" autocomplete="off" autocapitalize="characters"><button id="bJoin">Gabung</button></div>
+    <div id="duel">
+      <div class="msg">Kode room kamu:</div>
+      <div id="code">----</div>
+      <div class="msg" id="duelMsg">Menunggu temanmu gabung...</div>
+      <button class="big p3" id="bCancel" style="text-align:center">Batal</button>
+    </div>
+    <div class="msg" id="menuMsg"></div>
+    <p class="msg">Rekor latihan: <b id="best">0</b></p>
+    <details>
+      <summary>Cara main</summary>
+      <ul>
+        <li>Pegang HP tegak, kamera belakang menghadap lawan.</li>
+        <li>Taruh tanda bidik di badan lawan lalu tekan <b>TEMBAK</b>. Badan 25, kepala 50.</li>
+        <li>Tanda bidik jadi merah kalau ada orang terdeteksi di situ.</li>
+        <li><b>BIDIK</b> untuk zoom. Peluru 12, tekan &#8635; untuk isi ulang.</li>
+        <li>Duel: nyawa 100, yang duluan menjatuhkan lawan 5 kali menang.</li>
+        <li>Main di tempat terang dan lapang, jangan sambil jalan.</li>
+      </ul>
+    </details>
+  </div>
+</div>
+
+<div id="over">
+  <div class="wrap">
+    <h2 id="ovT">Selesai</h2>
+    <p id="ovP"></p>
+    <button class="big p1" id="bAgain">Main lagi</button>
+    <button class="big p3" id="bMenu">Menu</button>
+  </div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+<script type="module">
+{
+const $ = id => document.getElementById(id);
+const MAG = 12, ROUND_SEC = 60, WIN_KILLS = 5;
+const st = { mode:null, running:false, hp:100, mag:MAG, reloading:false, score:0, aim:false, lastShot:0,
+  myK:0, theirK:0, invuln:0, endAt:0, best:0, camOk:false };
+const fx = $('fx'), g = fx.getContext('2d');
+const cam = $('cam'), demo = $('demo');
+let W=0, H=0, dpr=1;
+let drones = [], marks = [], parts = [];
+let poses = [], detector = null, detBusy = false, lastDet = 0;
+let peer = null, conn = null;
+let stream = null;
+
+/* ---------- saved best ---------- */
+try { st.best = +localStorage.getItem('bidikar-best') || 0; } catch(e){}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({best: st.best}));
+hot?.ready?.(d => { if (d?.best > st.best) st.best = d.best; showBest(); });
+function showBest(){ $('best').textContent = st.best; }
+showBest();
+
+/* ---------- sound (generated) ---------- */
+let ac = null;
+function audio(){ if (!ac) { try { ac = new (window.AudioContext||window.webkitAudioContext)(); } catch(e){} } if (ac?.state==='suspended') ac.resume(); return ac; }
+function noise(dur, freq, vol){
+  const a = audio(); if (!a) return;
+  const n = a.sampleRate*dur, buf = a.createBuffer(1,n,a.sampleRate), d = buf.getChannelData(0);
+  for (let i=0;i<n;i++) d[i] = (Math.random()*2-1)*Math.pow(1-i/n,3);
+  const s = a.createBufferSource(); s.buffer = buf;
+  const f = a.createBiquadFilter(); f.type='lowpass'; f.frequency.value=freq;
+  const v = a.createGain(); v.gain.value = vol;
+  s.connect(f).connect(v).connect(a.destination); s.start();
+}
+function tone(f1,f2,dur,vol,type='square'){
+  const a = audio(); if (!a) return;
+  const o = a.createOscillator(), v = a.createGain(), t = a.currentTime;
+  o.type = type; o.frequency.setValueAtTime(f1,t); o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+  v.gain.setValueAtTime(vol,t); v.gain.exponentialRampToValueAtTime(.001,t+dur);
+  o.connect(v).connect(a.destination); o.start(t); o.stop(t+dur);
+}
+const sfx = {
+  shot(){ noise(.18,2400,.9); tone(180,50,.12,.35); },
+  empty(){ tone(900,700,.04,.2); },
+  hit(){ tone(1300,1300,.06,.25,'triangle'); setTimeout(()=>tone(1700,1700,.06,.2,'triangle'),60); },
+  head(){ tone(1900,2400,.12,.3,'triangle'); },
+  rel(){ tone(300,200,.06,.25); setTimeout(()=>tone(500,420,.07,.25),700); setTimeout(()=>noise(.06,3000,.5),1150); },
+  hurt(){ tone(220,90,.25,.4,'sawtooth'); },
+  boom(){ noise(.35,900,.8); }
+};
+function buzz(ms){ try { navigator.vibrate?.(ms); } catch(e){} }
+
+/* ---------- layout ---------- */
+function resize(){
+  dpr = Math.min(window.devicePixelRatio||1, 2);
+  W = innerWidth; H = innerHeight;
+  for (const c of [fx, demo]) { c.width = W*dpr; c.height = H*dpr; }
+  g.setTransform(dpr,0,0,dpr,0,0);
+  drawDemoRoom();
+}
+const ro = new ResizeObserver(resize); ro.observe(document.body);
+
+/* ---------- demo room (when camera is not available) ---------- */
+function drawDemoRoom(){
+  const c = demo.getContext('2d'); c.setTransform(dpr,0,0,dpr,0,0);
+  const gr = c.createLinearGradient(0,0,0,H); gr.addColorStop(0,'#3b4a4c'); gr.addColorStop(.62,'#56686a'); gr.addColorStop(.62,'#2b2420'); gr.addColorStop(1,'#1a1512');
+  c.fillStyle = gr; c.fillRect(0,0,W,H);
+  c.strokeStyle='rgba(255,255,255,.06)'; c.lineWidth=2;
+  for (let x=-W; x<W*2; x+=70){ c.beginPath(); c.moveTo(W/2,H*.62); c.lineTo(x,H); c.stroke(); }
+  c.fillStyle='#24302f'; c.fillRect(W*.08,H*.2,W*.22,H*.42);
+  c.fillStyle='#e8d9a8'; c.fillRect(W*.62,H*.18,W*.2,H*.16);
+  c.fillStyle='rgba(0,0,0,.25)'; c.fillRect(W*.62,H*.34,W*.2,6);
+}
+
+/* ---------- camera ---------- */
+async function startCamera(){
+  if (stream) return true;
+  if (!navigator.mediaDevices?.getUserMedia) return false;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}}});
+    cam.srcObject = stream; await cam.play().catch(()=>{});
+    return true;
+  } catch(e){ console.warn(e); return false; }
+}
+function stopCamera(){ stream?.getTracks().forEach(t=>t.stop()); stream = null; cam.srcObject = null; }
+
+/* ---------- person detection (MediaPipe pose) ---------- */
+async function loadDetector(){
+  if (detector) return detector;
+  note('Memuat deteksi badan...');
+  const V = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+  const { PoseLandmarker, FilesetResolver } = await import(V + '/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(V + '/wasm');
+  const opts = d => ({ baseOptions:{ modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', delegate:d }, runningMode:'VIDEO', numPoses:3 });
+  try { detector = await PoseLandmarker.createFromOptions(files, opts('GPU')); }
+  catch(e){ detector = await PoseLandmarker.createFromOptions(files, opts('CPU')); }
+  note('');
+  return detector;
+}
+function detect(now){
+  if (!detector || !st.camOk || detBusy || cam.readyState < 2 || now - lastDet < 70) return;
+  detBusy = true; lastDet = now;
+  try { poses = detector.detectForVideo(cam, now).landmarks || []; } catch(e){ poses = []; }
+  detBusy = false;
+}
+/* crosshair sits at screen centre; with object-fit:cover and a centred zoom that is the video centre */
+function hitTest(){
+  if (!st.camOk || !poses.length) return 0;
+  const vw = cam.videoWidth, vh = cam.videoHeight; if (!vw) return 0;
+  const cx = vw/2, cy = vh/2;
+  let best = 0;
+  for (const p of poses){
+    const P = i => p[i] && (p[i].visibility ?? 1) > .35 ? {x:p[i].x*vw, y:p[i].y*vh} : null;
+    const head = [0,1,2,3,4,5,6,7,8,9,10].map(P).filter(Boolean);
+    let hc = null, hr = 0;
+    if (head.length >= 2){
+      hc = {x:head.reduce((s,q)=>s+q.x,0)/head.length, y:head.reduce((s,q)=>s+q.y,0)/head.length};
+      const e7 = P(7), e8 = P(8), y2 = P(2), y5 = P(5);
+      hr = Math.max(e7&&e8 ? Math.hypot(e7.x-e8.x,e7.y-e8.y)*.75 : 0, y2&&y5 ? Math.hypot(y2.x-y5.x,y2.y-y5.y)*1.8 : 0, vh*.03);
+      if (Math.hypot(cx-hc.x, (cy-hc.y)*.85) < hr) return 50;
+    }
+    const sh = [11,12].map(P).filter(Boolean), low = [23,24,25,26].map(P).filter(Boolean);
+    if (sh.length){
+      const xs = [...sh,...low].map(q=>q.x), minx = Math.min(...xs), maxx = Math.max(...xs), pad = Math.max((maxx-minx)*.15, hr*.6);
+      const top = hc ? hc.y + hr*.6 : Math.min(...sh.map(q=>q.y)) - 10;
+      const bot = low.length ? Math.max(...low.map(q=>q.y)) + hr*.4 : vh;
+      if (cx > minx-pad && cx < maxx+pad && cy > top && cy < bot) best = 25;
+      const arm = (a,b,c) => { const pts=[P(a),P(b),P(c)]; for (let i=0;i<2;i++){ const u=pts[i], v=pts[i+1]; if (u&&v && segDist(cx,cy,u,v) < Math.max(hr*.5, vw*.02)) return true; } return false; };
+      if (arm(11,13,15) || arm(12,14,16)) best = Math.max(best,25);
+    } else if (hc && Math.abs(cx-hc.x) < hr*1.3 && cy > hc.y && cy < hc.y + hr*5) best = 25;
+  }
+  return best;
+}
+function segDist(px,py,a,b){ const dx=b.x-a.x, dy=b.y-a.y, l=dx*dx+dy*dy||1; let t=((px-a.x)*dx+(py-a.y)*dy)/l; t=Math.max(0,Math.min(1,t)); return Math.hypot(px-a.x-t*dx, py-a.y-t*dy); }
+
+/* ---------- drones ---------- */
+function spawnDrone(){
+  const r = Math.max(26, Math.min(W,H)*.075);
+  drones.push({ x: W*(.15+Math.random()*.7), y: H*(.15+Math.random()*.45), r, t: Math.random()*6, sp: .6+Math.random()*.8, ax: W*.12*Math.random(), ay: H*.06*Math.random(), bx:0, by:0, born: performance.now() });
+  const d = drones[drones.length-1]; d.bx = d.x; d.by = d.y;
+}
+function drawDrone(d){
+  g.save(); g.translate(d.x,d.y);
+  g.fillStyle='rgba(13,18,20,.85)'; g.beginPath(); g.arc(0,0,d.r,0,7); g.fill();
+  g.strokeStyle='#3ff0d2'; g.lineWidth=3; g.setLineDash([8,6]); g.beginPath(); g.arc(0,0,d.r*.9,d.t,d.t+6.3); g.stroke(); g.setLineDash([]);
+  g.strokeStyle='#ff5d47'; g.lineWidth=3; g.beginPath(); g.arc(0,0,d.r*.45,0,7); g.stroke();
+  g.fillStyle='#ff5d47'; g.beginPath(); g.arc(0,0,d.r*.16,0,7); g.fill();
+  g.strokeStyle='rgba(238,246,244,.6)'; g.lineWidth=2;
+  for (const s of [-1,1]){ g.beginPath(); g.moveTo(s*d.r,0); g.lineTo(s*d.r*1.5,-d.r*.3); g.stroke(); g.beginPath(); g.ellipse(s*d.r*1.5,-d.r*.35,d.r*.4,d.r*.08,0,0,7); g.stroke(); }
+  g.restore();
+}
+
+/* ---------- feedback ---------- */
+function mark(txt, col){ marks.push({x:W/2+18, y:H/2-18, txt, col, t:performance.now()}); }
+function burst(x,y,col){ for (let i=0;i<18;i++){ const a=Math.random()*6.3, v=2+Math.random()*5; parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:1,col}); } }
+let toastT = 0;
+function toast(html, ms=1600){ const t=$('toast'); t.innerHTML = html; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(()=>t.classList.remove('on'), ms); }
+function note(s){ $('note').textContent = s; $('note').style.display = s ? '' : 'none'; }
+function hurtFlash(){ const h=$('hurt'); h.classList.add('on'); requestAnimationFrame(()=>requestAnimationFrame(()=>h.classList.remove('on'))); }
+
+/* ---------- HUD ---------- */
+function hud(){
+  $('mag').textContent = st.reloading ? '..' : st.mag;
+  $('hptxt').textContent = 'NYAWA ' + Math.max(0,st.hp);
+  $('hpfill').style.width = Math.max(0,st.hp) + '%';
+  $('hpfill').style.background = st.hp > 40 ? 'var(--cyan)' : 'var(--coral)';
+  if (st.mode === 'duel'){ $('score').textContent = st.myK + ' : ' + st.theirK; $('sub').textContent = 'kamu : lawan'; }
+  else { $('score').textContent = st.score; $('sub').textContent = Math.max(0, Math.ceil((st.endAt - performance.now())/1000)) + ' detik'; }
+  $('hpwrap').style.visibility = st.mode === 'duel' ? 'visible' : 'hidden';
+}
+
+/* ---------- shooting ---------- */
+const gun = $('gun');
+function anim(cls){ gun.classList.remove('kick','reload'); void gun.offsetWidth; gun.classList.add(cls); }
+function fire(){
+  if (!st.running) return;
+  const now = performance.now();
+  if (st.reloading || now - st.lastShot < 220) return;
+  if (st.mag <= 0){ sfx.empty(); toast('Peluru habis<small>tekan &#8635;</small>', 900); return; }
+  st.lastShot = now; st.mag--; sfx.shot(); anim('kick'); buzz(25);
+  // muzzle flash
+  parts.push({x:W/2, y:H-gun.getBoundingClientRect().height*.9, vx:0, vy:0, life:.6, col:'flash'});
+  let hit = false;
+  for (let i=drones.length-1;i>=0;i--){ const d=drones[i]; if (Math.hypot(W/2-d.x,H/2-d.y) < d.r){ drones.splice(i,1); burst(d.x,d.y,'#3ff0d2'); sfx.boom(); st.score += 10; mark('+10','#3ff0d2'); hit = true; break; } }
+  if (!hit){
+    const dmg = hitTest();
+    if (dmg){
+      hit = true; dmg === 50 ? sfx.head() : sfx.hit(); mark(String(dmg), dmg === 50 ? '#ff5d47' : '#eef6f4');
+      if (st.mode === 'duel'){ send({t:'hit', dmg}); }
+      else st.score += dmg;
+    }
+  }
+  if (st.mag === 0) setTimeout(reload, 350);
+  hud();
+}
+function reload(){
+  if (!st.running || st.reloading || st.mag === MAG) return;
+  st.reloading = true; anim('reload'); sfx.rel(); hud();
+  setTimeout(()=>{ st.reloading = false; st.mag = MAG; hud(); }, 1400);
+}
+function setAim(on){
+  st.aim = on; $('aim').classList.toggle('on', on); gun.classList.toggle('aim', on);
+  const z = on ? 'scale(1.6)' : ''; cam.style.transform = z; demo.style.transform = z;
+}
+const fireBtn = $('fire');
+fireBtn.addEventListener('pointerdown', e => { e.preventDefault(); fireBtn.classList.add('down'); fire(); });
+for (const ev of ['pointerup','pointercancel','pointerleave']) fireBtn.addEventListener(ev, () => fireBtn.classList.remove('down'));
+$('aim').addEventListener('pointerdown', e => { e.preventDefault(); setAim(!st.aim); });
+$('rel').addEventListener('pointerdown', e => { e.preventDefault(); reload(); });
+$('quit').addEventListener('click', () => endGame('menu'));
+addEventListener('keydown', e => { if (!st.running) return; if (e.code==='Space') fire(); if (e.key==='r') reload(); if (e.key==='z') setAim(!st.aim); });
+
+/* ---------- main loop ---------- */
+let raf = 0;
+function loop(now){
+  raf = requestAnimationFrame(loop);
+  detect(now);
+  g.clearRect(0,0,W,H);
+  if (st.mode === 'solo'){
+    if (drones.length < 3 && Math.random() < .02) spawnDrone();
+    for (const d of drones){ d.t += .016*d.sp*3; d.x = d.bx + Math.sin(d.t)*d.ax; d.y = d.by + Math.cos(d.t*.7)*d.ay; drawDrone(d); }
+    if (now >= st.endAt) { endGame('time'); return; }
+  }
+  const on = st.camOk && hitTest() > 0 || drones.some(d => Math.hypot(W/2-d.x,H/2-d.y) < d.r);
+  $('cross').classList.toggle('on', on);
+  for (let i=parts.length-1;i>=0;i--){ const p=parts[i];
+    if (p.col === 'flash'){ const r=g.createRadialGradient(p.x,p.y,0,p.x,p.y,90*p.life); r.addColorStop(0,'rgba(255,240,190,'+p.life+')'); r.addColorStop(1,'rgba(255,140,60,0)'); g.fillStyle=r; g.beginPath(); g.arc(p.x,p.y,90,0,7); g.fill(); p.life -= .15; }
+    else { p.x+=p.vx; p.y+=p.vy; p.vy+=.15; p.life-=.03; g.fillStyle=p.col; g.globalAlpha=Math.max(0,p.life); g.fillRect(p.x-2,p.y-2,4,4); g.globalAlpha=1; }
+    if (p.life <= 0) parts.splice(i,1);
+  }
+  g.font = '700 26px "Chakra Petch",sans-serif'; g.textAlign='left';
+  for (let i=marks.length-1;i>=0;i--){ const m=marks[i], a=(now-m.t)/700; if (a>1){ marks.splice(i,1); continue; }
+    g.globalAlpha = 1-a; g.strokeStyle=m.col; g.lineWidth=3;
+    g.beginPath(); g.moveTo(W/2-10,H/2-10); g.lineTo(W/2-4,H/2-4); g.moveTo(W/2+10,H/2-10); g.lineTo(W/2+4,H/2-4); g.moveTo(W/2-10,H/2+10); g.lineTo(W/2-4,H/2+4); g.moveTo(W/2+10,H/2+10); g.lineTo(W/2+4,H/2+4); g.stroke();
+    g.fillStyle=m.col; g.shadowColor='#000'; g.shadowBlur=6; g.fillText(m.txt, m.x, m.y - a*30); g.shadowBlur=0; g.globalAlpha=1; }
+  if (st.mode === 'solo' && (now|0) % 250 < 20) hud();
+}
+
+/* ---------- game flow ---------- */
+async function startGame(mode){
+  audio();
+  st.mode = mode; st.hp = 100; st.mag = MAG; st.reloading = false; st.score = 0; st.myK = 0; st.theirK = 0;
+  drones = []; marks = []; parts = []; poses = [];
+  $('menu').style.display = 'none'; $('over').style.display = 'none'; $('stage').hidden = false;
+  resize(); setAim(false);
+  st.camOk = await startCamera();
+  cam.style.display = st.camOk ? '' : 'none'; demo.style.display = st.camOk ? 'none' : 'block';
+  if (st.camOk){ loadDetector().catch(e => { console.warn(e); note('Deteksi badan gagal dimuat. Drone tetap bisa ditembak.'); }); }
+  else note(mode === 'duel' ? 'Kamera tidak bisa dibuka di sini.' : 'Mode coba: kamera tidak bisa dibuka di sini, jadi pakai ruangan gambar.');
+  st.endAt = performance.now() + ROUND_SEC*1000;
+  st.running = true; hud();
+  toast(mode === 'duel' ? 'Duel mulai!<small>jatuhkan lawan ' + WIN_KILLS + ' kali</small>' : 'Latihan 60 detik<small>tembak drone dan temanmu</small>');
+  cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+}
+function endGame(why, extra){
+  if (!st.running && why !== 'menu') return;
+  st.running = false; cancelAnimationFrame(raf); setAim(false);
+  if (why === 'menu'){
+    if (st.mode === 'duel') send({t:'bye'});
+    closeNet(); stopCamera(); $('stage').hidden = true; $('over').style.display='none'; $('menu').style.display = ''; return;
+  }
+  if (st.mode === 'solo'){
+    const rec = st.score > st.best; if (rec){ st.best = st.score; try { localStorage.setItem('bidikar-best', st.best); } catch(e){} showBest(); }
+    $('ovT').textContent = rec ? 'Rekor baru!' : 'Waktu habis';
+    $('ovP').textContent = 'Skor kamu ' + st.score + '. Rekor ' + st.best + '.';
+    $('bAgain').style.display = '';
+  } else {
+    $('ovT').textContent = why === 'win' ? 'Kamu menang!' : why === 'lose' ? 'Kamu kalah' : 'Lawan keluar';
+    $('ovP').textContent = 'Skor ' + st.myK + ' : ' + st.theirK + (extra || '');
+    $('bAgain').style.display = conn?.open ? '' : 'none';
+  }
+  $('over').style.display = 'block';
+}
+$('bSolo').addEventListener('click', () => startGame('solo'));
+$('bAgain').addEventListener('click', () => { if (st.mode === 'duel'){ send({t:'again'}); startGame('duel'); } else startGame('solo'); });
+$('bMenu').addEventListener('click', () => endGame('menu'));
+
+/* ---------- duel over two phones (PeerJS) ---------- */
+const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const pid = c => 'bidikar-v1-' + c;
+function menuMsg(s, err){ const m=$('menuMsg'); m.textContent = s; m.className = 'msg' + (err ? ' err' : ''); }
+function netReady(){
+  if (!window.Peer){ menuMsg('Mode duel butuh internet. Coba muat ulang halaman.', true); return false; }
+  if (!window.RTCPeerConnection){ menuMsg('Mode duel tidak jalan di halaman ini. Buka link game yang asli di Chrome atau Safari.', true); return false; }
+  return true;
+}
+function closeNet(){ try { conn?.close(); } catch(e){} try { peer?.destroy(); } catch(e){} conn = null; peer = null; $('duel').style.display = 'none'; }
+function send(o){ if (conn?.open) conn.send(o); }
+function wire(c){
+  conn = c;
+  c.on('open', () => { $('duelMsg').textContent = 'Tersambung!'; menuMsg(''); setTimeout(() => startGame('duel'), 500); });
+  c.on('data', onData);
+  c.on('close', () => { if (st.running && st.mode === 'duel') endGame('left', '. Sambungan terputus.'); });
+}
+function onData(m){
+  if (!m || typeof m !== 'object') return;
+  if (m.t === 'hit' && st.running && st.mode === 'duel'){
+    if (performance.now() < st.invuln) return;
+    const dmg = m.dmg === 50 ? 50 : 25;
+    st.hp -= dmg; hurtFlash(); sfx.hurt(); buzz([60,40,60]);
+    if (st.hp <= 0){
+      st.theirK++; send({t:'down', k:st.theirK}); hud();
+      if (st.theirK >= WIN_KILLS){ send({t:'over'}); endGame('lose'); return; }
+      toast('Kamu tumbang!<small>bangkit lagi 3 detik</small>', 2800);
+      st.invuln = performance.now() + 5000;
+      setTimeout(() => { st.hp = 100; st.mag = MAG; hud(); send({t:'hp', hp:100}); }, 3000);
+    } else send({t:'hp', hp:st.hp});
+    hud();
+  } else if (m.t === 'down'){ st.myK = Math.min(WIN_KILLS, +m.k || st.myK+1); toast('Lawan tumbang!'); buzz(120); hud(); }
+  else if (m.t === 'over'){ endGame('win'); }
+  else if (m.t === 'hp'){ /* opponent health; shown as a short note */ note('Nyawa lawan: ' + Math.max(0, +m.hp|0)); }
+  else if (m.t === 'again'){ if (!st.running) startGame('duel'); }
+  else if (m.t === 'bye'){ if (st.running) endGame('left'); }
+}
+function host(tries=0){
+  if (!netReady()) return;
+  closeNet();
+  let code = ''; for (let i=0;i<4;i++) code += ABC[Math.random()*ABC.length|0];
+  $('duel').style.display = 'block'; $('code').textContent = code; $('duelMsg').textContent = 'Menyambung ke server...';
+  peer = new Peer(pid(code));
+  peer.on('open', () => { $('duelMsg').textContent = 'Menunggu temanmu gabung pakai kode ini...'; });
+  peer.on('connection', c => { if (conn) { c.close(); return; } wire(c); });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id' && tries < 3) host(tries+1);
+    else { $('duelMsg').textContent = 'Gagal: ' + (e.type || 'jaringan'); }
+  });
+}
+function join(){
+  if (!netReady()) return;
+  const code = $('joinCode').value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(code)){ menuMsg('Masukkan kode 4 huruf dari temanmu.', true); return; }
+  closeNet(); menuMsg('Menyambung...');
+  peer = new Peer();
+  peer.on('open', () => { const c = peer.connect(pid(code), {reliable:true}); wire(c); });
+  peer.on('error', e => menuMsg(e.type === 'peer-unavailable' ? 'Kode tidak ditemukan. Cek lagi kodenya.' : 'Gagal menyambung (' + (e.type||'jaringan') + ').', true));
+}
+$('bHost').addEventListener('click', () => { audio(); host(); });
+$('bJoin').addEventListener('click', () => { audio(); join(); });
+$('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
+$('bCancel').addEventListener('click', closeNet);
+document.addEventListener('visibilitychange', () => { if (document.hidden && st.running && st.mode === 'solo') endGame('time'); });
+}
+</script>
+</body>
+</html>
