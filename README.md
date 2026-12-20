@@ -1,8 +1,8 @@
-# Bidik AR
+# Arena Candle
 
-Game tembak-tembakan AR di browser HP. Buka di Chrome (Android) atau Safari (iPhone):
+Kumpulan game HP di browser, posisi tegak: https://candleeeee.github.io/bidik-ar/
 
-https://candleeeee.github.io/bidik-ar/
+- `tembak/` Bidik AR: tembak-tembakan pakai kamera HP, latihan atau duel dua HP.
+- `tinju/` Ring Kilat: tinju 3D (three.js), lawan komputer 3 level atau duel dua HP.
 
-- Latihan sendiri 60 detik: tembak drone virtual dan orang di depan kamera.
-- Duel dua HP: satu buat room, satu lagi gabung pakai kode 4 huruf.
+Tambah game baru: buat folder baru, lalu tambah satu baris di daftar `GAMES` di `index.html`.
