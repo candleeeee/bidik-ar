@@ -138,7 +138,7 @@ details li{margin:4px 0}
       <path d="M140 5V45M140 105V145M70 75H110M170 75H210" stroke="#eef6f4" stroke-width="3"/>
       <text x="196" y="40" fill="#ff5d47" font-family="Chakra Petch" font-weight="700" font-size="26">50</text>
     </svg>
-    <button class="big p1" id="bSolo">Latihan sendiri<small>60 detik: drone virtual + orang di depanmu</small></button>
+    <button class="big p1" id="bSolo">Latihan sendiri<small>60 detik: drone melayang di ruanganmu + orang di depanmu</small></button>
     <button class="big p2" id="bHost">Duel: buat room<small>Dapat kode, kasih ke temanmu</small></button>
     <div class="row"><input id="joinCode" maxlength="4" placeholder="KODE" aria-label="Kode room" autocomplete="off" autocapitalize="characters"><button id="bJoin">Gabung</button></div>
     <div id="duel">
@@ -155,6 +155,7 @@ details li{margin:4px 0}
         <li>Pegang HP tegak, kamera belakang menghadap lawan.</li>
         <li>Taruh tanda bidik di badan lawan lalu tekan <b>TEMBAK</b>. Badan 25, kepala 50.</li>
         <li>Tanda bidik jadi merah kalau ada orang terdeteksi di situ.</li>
+        <li>Drone diam di ruangan: putar HP untuk mencarinya, ikuti panah di pinggir layar.</li>
         <li><b>BIDIK</b> untuk zoom. Peluru 12, tekan &#8635; untuk isi ulang.</li>
         <li>Duel: nyawa 100, yang duluan menjatuhkan lawan 5 kali menang.</li>
         <li>Main di tempat terang dan lapang, jangan sambil jalan.</li>
@@ -309,10 +310,85 @@ function hitTest(){
 function segDist(px,py,a,b){ const dx=b.x-a.x, dy=b.y-a.y, l=dx*dx+dy*dy||1; let t=((px-a.x)*dx+(py-a.y)*dy)/l; t=Math.max(0,Math.min(1,t)); return Math.hypot(px-a.x-t*dx, py-a.y-t*dy); }
 
 /* ---------- drones ---------- */
+/* ---------- phone orientation: keeps drones fixed in the room ---------- */
+const ori = { on:false, a:0, b:90, g:0 };
+function oriHandler(e){ if (e.alpha == null || e.beta == null) return; ori.on = true; ori.a = e.alpha; ori.b = e.beta; ori.g = e.gamma || 0; }
+function askOrientation(){
+  try {
+    const D = window.DeviceOrientationEvent;
+    if (D && typeof D.requestPermission === 'function') D.requestPermission().then(r => { if (r === 'granted') addEventListener('deviceorientation', oriHandler); }).catch(()=>{});
+    else addEventListener('deviceorientation', oriHandler);
+  } catch(e){}
+}
+const v3 = (x,y,z)=>({x,y,z}), dot = (p,q)=>p.x*q.x+p.y*q.y+p.z*q.z;
+const add = (p,q,k=1)=>v3(p.x+q.x*k,p.y+q.y*k,p.z+q.z*k), norm = p=>{ const l=Math.hypot(p.x,p.y,p.z)||1; return v3(p.x/l,p.y/l,p.z/l); };
+let view = { r:v3(1,0,0), u:v3(0,0,1), f:v3(0,1,0), focal:600 };
+function updateView(){
+  // without a sensor: a fixed view looking along +y, up +z
+  let r = v3(1,0,0), u = v3(0,0,1), f = v3(0,1,0);
+  if (ori.on){
+    const d2r = Math.PI/180, A = ori.a*d2r, B = ori.b*d2r, G = ori.g*d2r;
+    const cA=Math.cos(A), sA=Math.sin(A), cB=Math.cos(B), sB=Math.sin(B), cG=Math.cos(G), sG=Math.sin(G);
+    const dx = v3(cA*cG - sA*sB*sG, cG*sA + cA*sB*sG, -cB*sG);   // phone's x axis (right)
+    const dy = v3(-cB*sA, cA*cB, sB);                            // phone's y axis (up)
+    const dz = v3(cG*sA*sB + cA*sG, sA*sG - cA*cG*sB, cB*cG);    // out of the screen
+    const ang = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * d2r;
+    r = add(v3(dx.x*Math.cos(ang),dx.y*Math.cos(ang),dx.z*Math.cos(ang)), dy, Math.sin(ang));
+    u = add(v3(dy.x*Math.cos(ang),dy.y*Math.cos(ang),dy.z*Math.cos(ang)), dx, -Math.sin(ang));
+    f = v3(-dz.x,-dz.y,-dz.z);
+    // smooth a little to hide sensor jitter
+    const k = .55; r = norm(add(view.r, add(r, view.r, -1), k)); u = norm(add(view.u, add(u, view.u, -1), k)); f = norm(add(view.f, add(f, view.f, -1), k));
+  }
+  const focal = Math.max(W,H) / (2*Math.tan(34*Math.PI/180)) * (st.aim ? 1.6 : 1);
+  view = { r, u, f, focal };
+}
+function project(dir){
+  const z = dot(dir, view.f); if (z < .15) return null;
+  return { x: W/2 + dot(dir, view.r)/z*view.focal, y: H/2 - dot(dir, view.u)/z*view.focal, s: 1/z };
+}
 function spawnDrone(){
-  const r = Math.max(26, Math.min(W,H)*.075);
-  drones.push({ x: W*(.15+Math.random()*.7), y: H*(.15+Math.random()*.45), r, t: Math.random()*6, sp: .6+Math.random()*.8, ax: W*.12*Math.random(), ay: H*.06*Math.random(), bx:0, by:0, born: performance.now() });
-  const d = drones[drones.length-1]; d.bx = d.x; d.by = d.y;
+  // place it in the room, around where the phone points now
+  const yaw = (Math.random()-.5)*1.1, pit = (Math.random()-.3)*.45;
+  let dir = add(view.f, view.r, Math.tan(yaw)); dir = norm(add(dir, view.u, Math.tan(pit)));
+  drones.push({ dir, t: Math.random()*6, sp: .6+Math.random()*.8, ax: .05+Math.random()*.06, ay: .02+Math.random()*.03, x:-999, y:-999, r:30, vis:false });
+}
+function placeDrone(d){
+  d.t += .016*d.sp*3;
+  // side-to-side hover in world space
+  const side = norm(v3(-d.dir.y, d.dir.x, 0)), up = v3(0,0,1);
+  const w = norm(add(add(d.dir, side, Math.sin(d.t)*d.ax), up, Math.cos(d.t*.7)*d.ay));
+  const p = project(w);
+  const base = Math.max(26, Math.min(W,H)*.075) * (st.aim ? 1.6 : 1);
+  if (p){ d.x = p.x; d.y = p.y; d.r = base * Math.min(1.4, p.s); d.vis = p.x > -d.r && p.x < W+d.r && p.y > -d.r && p.y < H+d.r; }
+  else d.vis = false;
+}
+function drawArrow(d){
+  // edge marker pointing to a drone that is off screen
+  const dr = dot(d.dir, view.r), du = dot(d.dir, view.u);
+  const a = Math.atan2(-du, dr), m = 34;
+  const x = Math.min(W-m, Math.max(m, W/2 + Math.cos(a)*W)), y = Math.min(H-m-120, Math.max(m+60, H/2 + Math.sin(a)*H));
+  g.save(); g.translate(x,y); g.rotate(a); g.fillStyle='rgba(63,240,210,.9)';
+  g.beginPath(); g.moveTo(16,0); g.lineTo(-10,-11); g.lineTo(-4,0); g.lineTo(-10,11); g.closePath(); g.fill(); g.restore();
+}
+/* ---------- brackets around detected people ---------- */
+function drawPeople(){
+  if (!st.camOk || !poses.length || !cam.videoWidth) return;
+  const vw = cam.videoWidth, vh = cam.videoHeight, sc = Math.max(W/vw, H/vh) * (st.aim ? 1.6 : 1);
+  const toS = (px,py) => [W/2 + (px*vw - vw/2)*sc, H/2 + (py*vh - vh/2)*sc];
+  g.strokeStyle = 'rgba(255,93,71,.85)'; g.lineWidth = 3;
+  for (const p of poses){
+    const pts = p.filter(q => (q.visibility ?? 1) > .35); if (pts.length < 4) continue;
+    let [x0,y0] = toS(Math.min(...pts.map(q=>q.x)), Math.min(...pts.map(q=>q.y)));
+    let [x1,y1] = toS(Math.max(...pts.map(q=>q.x)), Math.max(...pts.map(q=>q.y)));
+    const pad = (x1-x0)*.12; x0-=pad; x1+=pad; y0-=pad*1.5; y1+=pad*.5;
+    const c = Math.min(26, (x1-x0)/4);
+    g.beginPath();
+    g.moveTo(x0,y0+c); g.lineTo(x0,y0); g.lineTo(x0+c,y0);
+    g.moveTo(x1-c,y0); g.lineTo(x1,y0); g.lineTo(x1,y0+c);
+    g.moveTo(x1,y1-c); g.lineTo(x1,y1); g.lineTo(x1-c,y1);
+    g.moveTo(x0+c,y1); g.lineTo(x0,y1); g.lineTo(x0,y1-c);
+    g.stroke();
+  }
 }
 function drawDrone(d){
   g.save(); g.translate(d.x,d.y);
@@ -356,7 +432,7 @@ function fire(){
   // muzzle flash
   parts.push({x:W/2, y:H-gun.getBoundingClientRect().height*.9, vx:0, vy:0, life:.6, col:'flash'});
   let hit = false;
-  for (let i=drones.length-1;i>=0;i--){ const d=drones[i]; if (Math.hypot(W/2-d.x,H/2-d.y) < d.r){ drones.splice(i,1); burst(d.x,d.y,'#3ff0d2'); sfx.boom(); st.score += 10; mark('+10','#3ff0d2'); hit = true; break; } }
+  for (let i=drones.length-1;i>=0;i--){ const d=drones[i]; if (d.vis && Math.hypot(W/2-d.x,H/2-d.y) < d.r){ drones.splice(i,1); burst(d.x,d.y,'#3ff0d2'); sfx.boom(); st.score += 10; mark('+10','#3ff0d2'); hit = true; break; } }
   if (!hit){
     const dmg = hitTest();
     if (dmg){
@@ -391,12 +467,14 @@ function loop(now){
   raf = requestAnimationFrame(loop);
   detect(now);
   g.clearRect(0,0,W,H);
+  updateView();
+  drawPeople();
   if (st.mode === 'solo'){
     if (drones.length < 3 && Math.random() < .02) spawnDrone();
-    for (const d of drones){ d.t += .016*d.sp*3; d.x = d.bx + Math.sin(d.t)*d.ax; d.y = d.by + Math.cos(d.t*.7)*d.ay; drawDrone(d); }
+    for (const d of drones){ placeDrone(d); if (d.vis) drawDrone(d); else drawArrow(d); }
     if (now >= st.endAt) { endGame('time'); return; }
   }
-  const on = st.camOk && hitTest() > 0 || drones.some(d => Math.hypot(W/2-d.x,H/2-d.y) < d.r);
+  const on = st.camOk && hitTest() > 0 || drones.some(d => d.vis && Math.hypot(W/2-d.x,H/2-d.y) < d.r);
   $('cross').classList.toggle('on', on);
   for (let i=parts.length-1;i>=0;i--){ const p=parts[i];
     if (p.col === 'flash'){ const r=g.createRadialGradient(p.x,p.y,0,p.x,p.y,90*p.life); r.addColorStop(0,'rgba(255,240,190,'+p.life+')'); r.addColorStop(1,'rgba(255,140,60,0)'); g.fillStyle=r; g.beginPath(); g.arc(p.x,p.y,90,0,7); g.fill(); p.life -= .15; }
@@ -446,7 +524,7 @@ function endGame(why, extra){
   }
   $('over').style.display = 'block';
 }
-$('bSolo').addEventListener('click', () => startGame('solo'));
+$('bSolo').addEventListener('click', () => { askOrientation(); startGame('solo'); });
 $('bAgain').addEventListener('click', () => { if (st.mode === 'duel'){ send({t:'again'}); startGame('duel'); } else startGame('solo'); });
 $('bMenu').addEventListener('click', () => endGame('menu'));
 
@@ -509,8 +587,8 @@ function join(){
   peer.on('open', () => { const c = peer.connect(pid(code), {reliable:true}); wire(c); });
   peer.on('error', e => menuMsg(e.type === 'peer-unavailable' ? 'Kode tidak ditemukan. Cek lagi kodenya.' : 'Gagal menyambung (' + (e.type||'jaringan') + ').', true));
 }
-$('bHost').addEventListener('click', () => { audio(); host(); });
-$('bJoin').addEventListener('click', () => { audio(); join(); });
+$('bHost').addEventListener('click', () => { audio(); askOrientation(); host(); });
+$('bJoin').addEventListener('click', () => { audio(); askOrientation(); join(); });
 $('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
 $('bCancel').addEventListener('click', closeNet);
 document.addEventListener('visibilitychange', () => { if (document.hidden && st.running && st.mode === 'solo') endGame('time'); });
